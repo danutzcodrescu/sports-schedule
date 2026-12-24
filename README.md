@@ -153,17 +153,11 @@ pnpm run deploy
 
 `pnpm run plan` previews the changes. `pnpm run deploy` applies pending D1 migrations, builds with Vite, and deploys the Worker with the values from `.env.production`. Use `pnpm run deploy` explicitly because `pnpm deploy` is also a built-in pnpm command.
 
-Alchemy records what it deployed in the gitignored `.alchemy/state`. When that is missing (the first deploy after moving from Wrangler, or a new machine), add `--adopt` to both commands to take over the existing Worker. Before confirming, check that the plan does not create a new `Database`, `SportsCache`, or `FeatureFlags`.
+Alchemy records what it deployed in the gitignored `.alchemy/state`. When that is missing (the first deploy, or on a new machine), add `--adopt` to both commands to take over the existing Worker. Before confirming, check that the plan does not create a new `Database`, `SportsCache`, or `FeatureFlags`.
 
 Edits to gitignored files such as `.env.production.local` do not trigger a rebuild on their own; add `--force`.
 
-Production signup is controlled by the `signup-enabled` key in the `sports-schedule-feature-flags` KV namespace. Edit it in the Cloudflare dashboard, or run:
-
-```sh
-pnpm dlx wrangler kv key put signup-enabled true --namespace-id <namespace-id> --remote
-```
-
-To disable signup again, write `false` to the same key. Local and remote flags are separate.
+Production signup is controlled by the `signup-enabled` key in the `sports-schedule-feature-flags` KV namespace. Edit it in the Cloudflare dashboard: set it to `true` to enable signup, or `false` to disable it. Local and remote flags are separate.
 
 ## Development commands
 
