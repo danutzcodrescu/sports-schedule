@@ -21,16 +21,15 @@ The [Redact Vite plugin](https://tanstack.com/redact/latest/docs/vite-plugin) re
 
 ## Local development
 
-### 1. Install dependencies and configure Wrangler
+### 1. Install dependencies
 
-Use Node.js **22.18+** (or a current LTS release) and pnpm. The test command uses Node's native TypeScript support.
+Use Node.js **24.11.1+** and pnpm. Alchemy requires this Node version.
 
 ```sh
 pnpm install
-cp wrangler.example.jsonc wrangler.jsonc
 ```
 
-If you already have a `wrangler.jsonc`, keep it and use the example as a reference. The working configuration is gitignored. The example includes all required bindings and placeholder D1/KV IDs; local development uses emulated resources, so real IDs are only needed for deployment.
+Bindings, cron triggers, and routing are declared in [`alchemy.run.ts`](alchemy.run.ts). Local development uses emulated resources and needs no Cloudflare login.
 
 ### 2. Configure local secrets
 
@@ -51,17 +50,17 @@ openssl rand -base64 32
 
 The Turnstile secret above is Cloudflare's testing key. The client automatically uses the matching test site key during development. Leave `VITE_TURNSTILE_SITE_KEY` unset locally to use that default. Sports requests still call TheSportsDB and require an API key with access to the endpoints used by the app.
 
-### 3. Initialize the database and enable signup
+### 3. Start the app
 
 ```sh
-pnpm db:migrate:local
-pnpm exec wrangler kv key put signup-enabled true --binding FEATURE_FLAGS --local
 pnpm dev
 ```
 
-Open the URL printed by Vite, then visit `/signup` to create an account. If Vite uses a different port or hostname, update `BETTER_AUTH_URL` to match. `/api/health` returns `{"status":"ok"}` when the Worker is running.
+This applies the D1 migrations and enables signup locally.
 
-Local D1 and KV state is stored under `.wrangler/`. Signup is disabled unless the `signup-enabled` value in `FEATURE_FLAGS` is exactly `true`; when disabled, `/signup` redirects to `/signin` and the signup API returns `403`.
+Open `http://localhost:5173/signup` to create an account. The port is fixed in `alchemy.run.ts`; if you change it, update `BETTER_AUTH_URL` to match. `/api/health` returns `{"status":"ok"}` when the Worker is running.
+
+Local D1 and KV state is stored under `.alchemy/`. Signup is disabled unless the `signup-enabled` value in `FEATURE_FLAGS` is exactly `true`; when disabled, `/signup` redirects to `/signin` and the signup API returns `403`.
 
 Client-side signup navigation checks `/api/signup-status` without caching. Disabled signup, a failed lookup, or an invalid status response redirects to `/signin`; the server independently checks the flag before accepting registration.
 
@@ -98,32 +97,29 @@ SENTRY_PROJECT=your-project-slug
 
 When all three are set, `pnpm build` generates hidden source maps and uploads each client and Worker build to that project. Client maps are deleted after upload so they are not deployed as public assets. Without upload credentials, builds still work and client source maps are not emitted. If using separate browser and Worker projects, upload the Worker maps separately to its project.
 
-Never prefix `SENTRY_AUTH_TOKEN` with `VITE_` or put it in `.env.production`, which the deployment command uploads as Worker secrets. The Worker SDK requires `nodejs_compat`; keep that flag in your `wrangler.jsonc` as shown in the example.
+Never prefix `SENTRY_AUTH_TOKEN` with `VITE_` or put it in `.env.production`, which holds the Worker's own secrets. The Worker SDK requires `nodejs_compat`; keep that flag in `worker.config.ts`.
 
 ## Deploy to Cloudflare
 
-### 1. Create the resources
+[Alchemy](https://alchemy.run/cloudflare) creates and updates every resource from `alchemy.run.ts`.
 
-Log in to your Cloudflare account, then create a D1 database and two KV namespaces:
+### 1. Connect Cloudflare
 
 ```sh
-pnpm exec wrangler login
-pnpm exec wrangler d1 create sports-schedule-db
-pnpm exec wrangler kv namespace create SPORTS_CACHE
-pnpm exec wrangler kv namespace create FEATURE_FLAGS
+pnpm alchemy profile edit --add Cloudflare
 ```
 
-Update `wrangler.jsonc` with the returned database and namespace IDs. If you choose a different database name, update `database_name` too. Keep the binding names: the Worker references them directly.
+The `prod` stage uses fixed resource names. Any other stage gets its own generated names, so `pnpm alchemy deploy --stage <name>` never touches production. Production resources are protected: a plan that would replace or delete one fails.
 
 | Binding          | Purpose                                                                        |
 | ---------------- | ------------------------------------------------------------------------------ |
 | `DB`             | Users, sessions, followed leagues, and favourite teams                         |
 | `SPORTS_CACHE`   | Cached responses from TheSportsDB                                              |
 | `FEATURE_FLAGS`  | Runtime flags, including `signup-enabled`                                      |
-| `ASSETS`         | Built client assets, configured by the Cloudflare Vite plugin                  |
+| `ASSETS`         | Built client assets, added by Alchemy                                          |
 | `*_RATE_LIMITER` | Six rate-limit bindings for API, authentication, sports, and mutation requests |
 
-Choose an available Worker `name` and distinct rate-limit `namespace_id` values within your account. The template runs the event-cache refresh every day at **00:00 UTC** for leagues referenced by followed leagues or favourite teams.
+Rate-limit namespace IDs must be unique within your account. The cron trigger runs the event-cache refresh every day at **00:00 UTC** for leagues referenced by followed leagues or favourite teams.
 
 Event retrieval retries HTTP 429, 502, 503, and 504 responses up to three times after the initial request, with exponential backoff and jitter (0.5–1, 1–2, then 2–4 seconds). Each league has a 20-second request and retry budget, including response-body reads. `Retry-After` is respected only when it fits the remaining budget; longer waits fail without retrying early. Invalid provider responses never replace good cached data. The daily job continues with other leagues, stops starting new work after 12 minutes, and reports failed or unattempted leagues to Sentry; persistent failures are retried on the next scheduled run.
 
@@ -148,43 +144,44 @@ VITE_TURNSTILE_SITE_KEY=your-production-turnstile-site-key
 
 The site key must be present when building the client. Changing it requires a rebuild and redeploy.
 
-### 3. Apply migrations and deploy
+### 3. Deploy
 
 ```sh
-pnpm db:migrate:remote
+pnpm run plan
 pnpm run deploy
 ```
 
-`pnpm run deploy` builds the client and Worker using Vite, then runs `wrangler deploy --secrets-file .env.production` to upload the Worker and its secrets. Use `pnpm run deploy` explicitly because `pnpm deploy` is also a built-in pnpm command.
+`pnpm run plan` previews the changes. `pnpm run deploy` applies pending D1 migrations, builds with Vite, and deploys the Worker with the values from `.env.production`. Use `pnpm run deploy` explicitly because `pnpm deploy` is also a built-in pnpm command.
 
-Enable production signup when you want users to register:
+Alchemy records what it deployed in the gitignored `.alchemy/state`. When that is missing (the first deploy after moving from Wrangler, or a new machine), add `--adopt` to both commands to take over the existing Worker. Before confirming, check that the plan does not create a new `Database`, `SportsCache`, or `FeatureFlags`.
+
+Edits to gitignored files such as `.env.production.local` do not trigger a rebuild on their own; add `--force`.
+
+Production signup is controlled by the `signup-enabled` key in the `sports-schedule-feature-flags` KV namespace. Edit it in the Cloudflare dashboard, or run:
 
 ```sh
-pnpm exec wrangler kv key put signup-enabled true --binding FEATURE_FLAGS --remote
+pnpm dlx wrangler kv key put signup-enabled true --namespace-id <namespace-id> --remote
 ```
 
 To disable signup again, write `false` to the same key. Local and remote flags are separate.
 
 ## Development commands
 
-| Command                             | Description                                                          |
-| ----------------------------------- | -------------------------------------------------------------------- |
-| `pnpm dev`                          | Run Vite with the local Cloudflare Workers runtime                   |
-| `pnpm build`                        | Build the client and Worker                                          |
-| `pnpm preview`                      | Preview the production build locally                                 |
-| `pnpm run deploy`                   | Build and deploy with `.env.production` secrets                      |
-| `pnpm test`                         | Run data, schedule interaction, authentication, and Worker tests     |
-| `pnpm test:node` / `pnpm test:app`  | Run native Node tests or Vitest interaction/integration tests        |
-| `pnpm lint` / `pnpm lint:fix`       | Check or fix lint issues with Oxlint                                 |
-| `pnpm format:check` / `pnpm format` | Check or apply formatting with Oxfmt                                 |
-| `pnpm cf-typegen`                   | Regenerate `CloudflareBindings` after Wrangler configuration changes |
-| `pnpm generate-routes`              | Regenerate the TanStack route tree                                   |
-| `pnpm db:generate`                  | Generate SQL migrations from the Drizzle schemas                     |
-| `pnpm db:migrate:local`             | Apply migrations to local D1                                         |
-| `pnpm db:migrate:remote`            | Apply migrations to remote D1                                        |
-| `pnpm auth:generate`                | Regenerate the Better Auth Drizzle schema                            |
+| Command                             | Description                                                         |
+| ----------------------------------- | ------------------------------------------------------------------- |
+| `pnpm dev`                          | Run the app locally with Alchemy, Vite, and workerd                 |
+| `pnpm build`                        | Check that the client and Worker build; deploys run their own build |
+| `pnpm run plan`                     | Preview production changes                                          |
+| `pnpm run deploy`                   | Migrate, build, and deploy production                               |
+| `pnpm test`                         | Run data, schedule interaction, authentication, and Worker tests    |
+| `pnpm test:node` / `pnpm test:app`  | Run native Node tests or Vitest interaction/integration tests       |
+| `pnpm lint` / `pnpm lint:fix`       | Check or fix lint issues with Oxlint                                |
+| `pnpm format:check` / `pnpm format` | Check or apply formatting with Oxfmt                                |
+| `pnpm generate-routes`              | Regenerate the TanStack route tree                                  |
+| `pnpm db:generate`                  | Generate SQL migrations from the Drizzle schemas                    |
+| `pnpm auth:generate`                | Regenerate the Better Auth Drizzle schema                           |
 
-After changing database schemas, generate a migration, inspect the SQL, and apply it locally before deploying it remotely.
+After changing database schemas, generate a migration, inspect the SQL, and restart `pnpm dev` to apply it locally before deploying. Never edit, rename, or convert applied migration files: production tracks them by filename.
 
 Preference writes use `preference_revision` to reject overlapping changes with HTTP `409`; nothing from the stale write is committed. Favourite-team updates use `PATCH /api/favourite-teams` with `{ additions: [{ teamId, leagueId }], removedTeamIds: [] }`, not whole-list replacement. Apply migration `0004_natural_valeria_richards.sql` before deploying this API, and reload older open tabs after deployment.
 
@@ -200,7 +197,7 @@ src/worker/services/  TheSportsDB integration and caching
 src/worker/jobs/      Scheduled event-cache refresh
 migrations/          D1 SQL migrations and Drizzle metadata
 public/              Static client assets
-wrangler.example.jsonc  Copyable Cloudflare Workers configuration
+alchemy.run.ts       Cloudflare resources, bindings, and deployment
 ```
 
 See [the client design system](src/client/DESIGN_SYSTEM.md) for UI conventions.

@@ -90,7 +90,7 @@ test.each([false, true])(
   async (enabled) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { env, get } = environment("true");
-    env.SENTRY_DSN = enabled ? "https://public@example.test/1" : undefined;
+    env.SENTRY_DSN = enabled ? "https://public@example.test/1" : "";
     const error = new Error("Feature flag lookup failed");
     get.mockRejectedValueOnce(error);
     const waitUntil = vi.fn<(promise: Promise<unknown>) => void>();

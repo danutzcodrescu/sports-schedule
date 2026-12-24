@@ -1,4 +1,5 @@
-import { cloudflare } from "@cloudflare/vite-plugin";
+import { worker } from "./worker.config.ts";
+import cloudflare from "@alchemy.run/cloudflare-runtime/vite";
 import { sentryVitePlugin } from "@sentry/bundler-plugins/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { devtools } from "@tanstack/devtools-vite";
@@ -26,7 +27,8 @@ export default defineConfig(({ command, mode }) => {
       }),
       viteReact(),
       redact(),
-      cloudflare(),
+      // Alchemy injects its own instance, with bindings, for dev and deploy.
+      process.env.ALCHEMY_CLOUDFLARE_VITE_INJECTED !== "1" && cloudflare(worker),
       uploadSourceMaps &&
         // Register at the top level so Vite runs Sentry's configuration hooks.
         sentryVitePlugin({

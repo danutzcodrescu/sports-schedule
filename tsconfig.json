@@ -5,7 +5,8 @@
     "vite.config.test.ts",
     "vitest.config.ts",
     "drizzle.config.ts",
-    "worker-configuration.d.ts"
+    "alchemy.run.ts",
+    "worker.config.ts"
   ],
   "compilerOptions": {
     "target": "ES2022",
@@ -15,7 +16,7 @@
       "#/*": ["./src/client/*"]
     },
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["vite/client"],
+    "types": ["vite/client", "node", "@cloudflare/workers-types"],
 
     /* Bundler mode */
     "moduleResolution": "bundler",
